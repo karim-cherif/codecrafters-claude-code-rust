@@ -28,19 +28,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let client = Client::with_config(config);
 
-    #[allow(unused_variables)]
-    let response: Value = client
-        .chat()
-        .create_byot(json!({
-            "messages": [
-                {
-                    "role": "user",
-                    "content": args.prompt
-                }
-            ],
-            "model": "anthropic/claude-haiku-4.5",
-            "tools": [
-                {
+    let mut messages: Vec<Value> = vec![json!({
+        "role": "user",
+        "content": args.prompt
+    })];
+
+    loop {
+        let response: Value = client
+            .chat()
+            .create_byot(json!({
+                "model": "anthropic/claude-haiku-4.5",
+                "messages": messages,
+                "tools": [{
                     "type": "function",
                     "function": {
                         "name": "Read",
@@ -56,26 +55,47 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                             "required": ["file_path"]
                         }
                     }
-                }
-            ]
-        }))
-        .await?;
+                }]
+            }))
+            .await?;
 
-    let message = &response["choices"][0]["message"];
+        let message = response["choices"][0]["message"].clone();
 
-    if let Some(tool_calls) = message["tool_calls"].as_array() {
-        let tool_call = &tool_calls[0];
-        let name = tool_call["function"]["name"].as_str().unwrap_or("");
-        let raw_args = tool_call["function"]["arguments"].as_str().unwrap_or("{}");
-        let args: Value = serde_json::from_str(raw_args)?;
+        messages.push(message.clone());
 
-        if name == "Read" {
-            let file_path = args["file_path"].as_str().unwrap_or("");
-            let contents = fs::read_to_string(file_path)?;
-            print!("{}", contents);
+        if let Some(tool_calls) = message["tool_calls"].as_array() {
+            // Tool call path: execute each one and push results — nothing to stdout
+            for tool_call in tool_calls {
+                let id = tool_call["id"].as_str().unwrap_or("");
+                let name = tool_call["function"]["name"].as_str().unwrap_or("");
+                let raw_args = tool_call["function"]["arguments"].as_str().unwrap_or("{}");
+                let args: Value = serde_json::from_str(raw_args).unwrap_or(json!({}));
+
+                eprintln!("[tool] {} args={}", name, raw_args);
+
+                let result = match name {
+                    "Read" => {
+                        let path = args["file_path"].as_str().unwrap_or("");
+                        match fs::read_to_string(path) {
+                            Ok(content) => content,
+                            Err(e) => format!("Error reading '{}': {}", path, e),
+                        }
+                    }
+                    unknown => format!("Unknown tool: {}", unknown),
+                };
+
+                messages.push(json!({
+                    "role": "tool",
+                    "tool_call_id": id,
+                    "content": result
+                }));
+            }
+        } else {
+            if let Some(content) = message["content"].as_str() {
+                println!("{}", content);
+            }
+            break;
         }
-    } else if let Some(content) = message["content"].as_str() {
-        println!("{}", content);
     }
 
     Ok(())
