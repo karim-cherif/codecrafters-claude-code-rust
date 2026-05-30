@@ -75,6 +75,23 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 }
                             }
                         }
+                    },
+                    {
+                        "type": "function",
+                        "function": {
+                            "name": "Bash",
+                            "description": "Execute a shell command",
+                            "parameters": {
+                                "type": "object",
+                                "required": ["command"],
+                                "properties": {
+                                    "command": {
+                                        "type": "string",
+                                        "description": "The command to execute"
+                                    }
+                                }
+                            }
+                        }
                     }
                 ]
             }))
@@ -106,6 +123,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         match fs::write(path, content) {
                             Ok(_) => format!("Wrote {} bytes to '{}'", content.len(), path),
                             Err(e) => format!("Error writing '{}': {}", path, e),
+                        }
+                    }
+                    "Bash" => {
+                        let command = args["command"].as_str().unwrap_or("");
+                        match process::Command::new("sh").arg("-c").arg(command).output() {
+                            Ok(out) => {
+                                let stdout = String::from_utf8_lossy(&out.stdout);
+                                let stderr = String::from_utf8_lossy(&out.stderr);
+                                let combined = format!("{}{}", stdout, stderr);
+                                combined
+                            }
+                            Err(e) => format!("Error executing command: {}", e),
                         }
                     }
                     unknown => format!("Unknown tool: {}", unknown),
